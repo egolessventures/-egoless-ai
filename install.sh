@@ -158,9 +158,13 @@ chmod +x "$EGO_WRAPPER"
 
 # Add to PATH
 if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
+    touch "$HOME/.bashrc"
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
+    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bash_profile" 2>/dev/null || true
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc" 2>/dev/null || true
-    echo -e "${ORANGE}→${NC} Added ~/.local/bin to PATH (restart terminal or run: source ~/.bashrc)"
+    # Apply to current session
+    export PATH="$HOME/.local/bin:$PATH"
+    echo -e "${ORANGE}→${NC} Added ~/.local/bin to PATH for this and future sessions"
 fi
 echo -e "${GREEN}✓${NC} 'egoless' command ready"
 
@@ -173,6 +177,8 @@ echo ""
 echo "To start, run:"
 echo ""
 echo -e "  ${BOLD}egoless${NC}"
+echo ""
+echo -e "${ORANGE}→${NC} If 'egoless' isn't found, use: ${BOLD}$HOME/.local/bin/egoless${NC}"
 echo ""
 echo "First launch will ask for your Nous API key ($20/mo at nousresearch.com)"
 echo ""
