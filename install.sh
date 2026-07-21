@@ -25,6 +25,7 @@ OS="$(uname -s)"
 case "$OS" in
     Darwin*)  PLATFORM="macos" ;;
     Linux*)   PLATFORM="linux" ;;
+    MINGW*|CYGWIN*|MSYS*)  PLATFORM="windows" ;;
     *)        echo "❌ Unsupported OS: $OS"; exit 1 ;;
 esac
 echo -e "${GREEN}✓${NC} Detected: $PLATFORM"
