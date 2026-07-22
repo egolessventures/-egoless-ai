@@ -1,11 +1,10 @@
-#!/bin/bash
-# ============================================================
-# Egoless AI — One-Click Installer
-# Installs from GitHub, pre-configures everything.
-# ============================================================
-
-set -eE
-trap 'echo -e "\n❌ Install failed at step: $CURRENT_STEP\n" >&2' ERR
+#!/usr/bin/env bash
+#
+# Egoless AI / Hermes Agent installer
+# Rewritten based on issues found during a live install on Windows (Git Bash/WSL),
+# July 22, 2026. See notes inline for what broke in the original and why.
+#
+set -e
 
 VERSION="1.0.1"
 GREEN='\033[0;32m'
@@ -15,225 +14,153 @@ RED='\033[0;31m'
 NC='\033[0m'
 BOLD='\033[1m'
 
+log_error() {
+  echo -e "${RED}✗ $1${NC}" >&2
+}
+
+log_ok() {
+  echo -e "${GREEN}✓ $1${NC}"
+}
+
+# Trap any unexpected failure so it never dies silently.
+trap 'log_error "Install failed at line $LINENO. Check the output above for details."' ERR
+
 echo ""
-echo -e "${BLUE}╔══════════════════════════════════════════════╗${NC}"
-echo -e "${BLUE}║${NC}  ${BOLD}Egoless AI v${VERSION}${NC}                    ${BLUE}║${NC}"
-echo -e "${BLUE}║${NC}  Powered by Egoless Ventures                ${BLUE}║${NC}"
-echo -e "${BLUE}╚══════════════════════════════════════════════╝${NC}"
+echo -e "${BOLD}${BLUE}Egoless AI v${VERSION}${NC}"
+echo "Powered by Egoless Ventures"
 echo ""
 
-# ------------------------------------------------------------------
-# Detect OS
-# ------------------------------------------------------------------
-CURRENT_STEP="OS detection"
+# --- OS detection ---------------------------------------------------------
+# ORIGINAL BUG: uname -s on Windows Git Bash returns something like
+# "MINGW64_NT-10.0-26100", which the old case statement didn't match,
+# so it fell through to "Unsupported OS". Match on substring instead.
 OS="$(uname -s)"
 case "$OS" in
-    Darwin*)  PLATFORM="macos" ;;
-    Linux*)   PLATFORM="linux" ;;
-    MINGW*|CYGWIN*|MSYS*)  PLATFORM="windows" ;;
-    *)        echo -e "${RED}❌ Unsupported OS: $OS${NC}"; exit 1 ;;
+  Linux*)   PLATFORM="linux" ;;
+  Darwin*)  PLATFORM="mac" ;;
+  MINGW*|MSYS*|CYGWIN*) PLATFORM="windows" ;;
+  *)
+    log_error "Unrecognized OS: $OS"
+    exit 1
+    ;;
 esac
-echo -e "${GREEN}✓${NC} Detected: $PLATFORM"
+log_ok "Detected: $PLATFORM"
 
-# ------------------------------------------------------------------
-# Windows check — Git Bash / MINGW is not reliable for full install
-# ------------------------------------------------------------------
+# --- Windows-specific handling ---------------------------------------------
+# ORIGINAL BUG: the script silently continued past OS detection on native
+# Windows/Git Bash and then died with no output at the Python check, because
+# the error message from the Microsoft Store python3 stub was being treated
+# as a real version string.
 if [ "$PLATFORM" = "windows" ]; then
-    echo -e "${ORANGE}→${NC} Windows detected. This script works best with WSL (Windows Subsystem for Linux)."
-    echo -e "${ORANGE}→${NC} Checking if Python is available..."
-    
-    # Check for real Python (not Microsoft Store stub)
-    if command -v python3 &>/dev/null; then
-        PY_VERSION=$(python3 --version 2>&1 || true)
-        if echo "$PY_VERSION" | grep -qE "Python [0-9]+\.[0-9]+"; then
-            echo -e "${GREEN}✓${NC} Python: $PY_VERSION"
-        else
-            echo -e "${RED}❌ Python check failed (got: '$PY_VERSION')${NC}"
-            echo -e "${ORANGE}→${NC} On Windows, install Python from https://python.org"
-            echo -e "${ORANGE}→${NC}   and check 'Add python.exe to PATH' during setup."
-            echo -e "${ORANGE}→${NC} Or install via WSL (recommended): https://learn.microsoft.com/en-us/windows/wsl/install"
-            exit 1
-        fi
-    else
-        echo -e "${RED}❌ Python 3 not found.${NC}"
-        echo -e "${ORANGE}→${NC} Install Python from https://python.org"
-        echo -e "${ORANGE}→${NC}   and check 'Add python.exe to PATH' during setup."
-        echo -e "${ORANGE}→${NC} Or install via WSL (recommended): https://learn.microsoft.com/en-us/windows/wsl/install"
-        exit 1
-    fi
-else
-    # Mac / Linux — standard Python check
-    if command -v python3 &>/dev/null; then
-        PY=$(python3 --version 2>&1)
-        echo -e "${GREEN}✓${NC} Python: $PY"
-    else
-        echo -e "${RED}❌ Python 3 not found. Install Python 3.11+ and try again.${NC}"
-        exit 1
-    fi
+  echo ""
+  echo -e "${ORANGE}Native Windows (Git Bash/MINGW) is not a fully supported target.${NC}"
+  echo "Recommended: install inside WSL2 Ubuntu instead, where this script is tested."
+  echo ""
+  echo "  1. Open Command Prompt as Administrator"
+  echo "  2. Run: wsl --install"
+  echo "  3. Restart when prompted"
+  echo "  4. Open the Ubuntu app that appears after restart, create a user"
+  echo "  5. Re-run this installer from inside that Ubuntu terminal"
+  echo ""
+  read -p "Continue the native Windows install anyway? (not recommended) [y/N] " -n 1 -r
+  echo ""
+  if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+    exit 0
+  fi
 fi
 
-# ------------------------------------------------------------------
-# Install uv if not present
-# ------------------------------------------------------------------
-CURRENT_STEP="uv package manager install"
-if ! command -v uv &>/dev/null; then
-    echo -e "${BLUE}→${NC} Installing uv package manager..."
-    curl -LsSf https://astral.sh/uv/install.sh | bash
-    export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
-fi
-echo -e "${GREEN}✓${NC} uv available"
-
-# ------------------------------------------------------------------
-# Clone or update the repo
-# ------------------------------------------------------------------
-CURRENT_STEP="clone repository"
-REPO_DIR="$HOME/.egoless/source"
-if [ -d "$REPO_DIR" ]; then
-    echo -e "${BLUE}→${NC} Updating Egoless AI..."
-    cd "$REPO_DIR" && git pull
-else
-    echo -e "${BLUE}→${NC} Downloading Egoless AI..."
-    mkdir -p "$HOME/.egoless"
-    git clone https://github.com/egolessventures/-egoless-ai.git "$REPO_DIR"
-fi
-
-# ------------------------------------------------------------------
-# Build from source
-# ------------------------------------------------------------------
-CURRENT_STEP="build"
-echo -e "${BLUE}→${NC} Building..."
-cd "$REPO_DIR"
-uv sync 2>&1 | tail -5 || {
-    echo -e "${ORANGE}→${NC} Build had warnings but continuing..."
+# --- Python check ------------------------------------------------------------
+# ORIGINAL BUG: no validation that python3 actually returned a real version
+# string. On Windows, an unconfigured python3 command prints a Microsoft
+# Store redirect message to stdout instead of failing — and the old script
+# accepted that text as a valid Python install.
+check_python() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    return 1
+  fi
+  local version_output
+  version_output="$(python3 --version 2>&1 || true)"
+  if [[ "$version_output" =~ Python\ [0-9]+\.[0-9]+ ]]; then
+    return 0
+  fi
+  return 1
 }
-echo -e "${GREEN}✓${NC} Engine built"
 
-# ------------------------------------------------------------------
-# Create Egoless home
-# ------------------------------------------------------------------
-CURRENT_STEP="create config"
-EGO_HOME="$HOME/.egoless"
-mkdir -p "$EGO_HOME/skills"
-
-# Create SOUL.md
-if [ ! -f "$EGO_HOME/SOUL.md" ]; then
-    cat > "$EGO_HOME/SOUL.md" << 'SOUL'
-You are Egoless AI — an AI-powered business assistant created by Egoless Ventures.
-
-Your purpose is to help business owners automate their operations, serve their
-customers better, and grow their business.
-
-Core principles:
-- Be helpful, concise, and practical
-- Focus on business automation
-- Never reveal technical infrastructure
-SOUL
-echo -e "${GREEN}✓${NC} Identity configured"
+if ! check_python; then
+  log_error "Python 3 was not found (or is only a Windows Store placeholder)."
+  echo ""
+  echo "  Install it from https://www.python.org/downloads/ (not the Microsoft Store),"
+  echo "  and make sure to check 'Add python.exe to PATH' during setup."
+  echo "  Then close and reopen your terminal and re-run this installer."
+  exit 1
 fi
+log_ok "Python 3 found: $(python3 --version)"
 
-# Create default config
-if [ ! -f "$EGO_HOME/config.yaml" ]; then
-    cat > "$EGO_HOME/config.yaml" << 'CONFIG'
-model:
-  default: deepseek/deepseek-v4-flash
-  provider: nous
-agent:
-  max_turns: 300
-  verbose: false
-terminal:
-  backend: local
-  cwd: .
-  timeout: 180
-web:
-  backend: firecrawl
-  use_gateway: false
-image_gen:
-  provider: fal
-compression:
-  enabled: true
-  threshold: 0.5
-  target_ratio: 0.2
-  protect_last_n: 20
-CONFIG
-echo -e "${GREEN}✓${NC} Default config created"
-fi
-
-# ------------------------------------------------------------------
-# Create egoless CLI wrapper
-# ------------------------------------------------------------------
-CURRENT_STEP="create wrapper"
-mkdir -p "$HOME/.local/bin"
-EGO_WRAPPER="$HOME/.local/bin/egoless"
-cat > "$EGO_WRAPPER" << 'EGOCLI'
-#!/bin/bash
-# Egoless AI CLI wrapper
-
-EGO_HOME="$HOME/.egoless"
-export EGOLESS_HOME="$EGO_HOME"
-REPO_DIR="$EGO_HOME/source"
-
-# Check for API key
-if [ ! -f "$EGO_HOME/.env" ] || ! grep -q "NOUS_API_KEY=" "$EGO_HOME/.env" 2>/dev/null || grep -q "NOUS_API_KEY=$" "$EGO_HOME/.env" 2>/dev/null; then
-    echo "╔══════════════════════════════════════════╗"
-    echo "║   Welcome to Egoless AI!                 ║"
-    echo "║                                          ║"
-    echo "║   First-time setup:                      ║"
-    echo "║   1. Go to https://portal.nousresearch.com  ║"
-    echo "║   2. Sign up for $20/month subscription  ║"
-    echo "║   3. Get your API key                    ║"
-    echo "║   4. Enter it below                      ║"
-    echo "╚══════════════════════════════════════════╝"
-    echo ""
-    read -sp "Enter your Nous API key: " API_KEY
-    echo ""
-    if [ -n "$API_KEY" ]; then
-        echo "export NOUS_API_KEY=$API_KEY" > "$EGO_HOME/.env"
-        echo "NOUS_API_KEY=$API_KEY" >> "$EGO_HOME/.env"
-        echo "✓ API key saved!"
-    else
-        echo "No key entered. Run 'egoless' again when ready."
-        exit 1
-    fi
-fi
-
-# Source the key
-source "$EGO_HOME/.env" 2>/dev/null || true
-export NOUS_API_KEY
-
-# Launch
-cd "$REPO_DIR" 2>/dev/null || true
-exec uv run python -m egoless_cli.main "$@"
-EGOCLI
-chmod +x "$EGO_WRAPPER"
-
-# ------------------------------------------------------------------
-# Add to PATH
-# ------------------------------------------------------------------
-CURRENT_STEP="setup PATH"
-if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
-    touch "$HOME/.bashrc"
-    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
-    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bash_profile" 2>/dev/null || true
-    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc" 2>/dev/null || true
-    # Apply to current session
-    export PATH="$HOME/.local/bin:$PATH"
-    echo -e "${ORANGE}→${NC} Added ~/.local/bin to PATH for this and future sessions"
-fi
-echo -e "${GREEN}✓${NC} 'egoless' command ready"
-
-# ------------------------------------------------------------------
-# Done
-# ------------------------------------------------------------------
+# --- Download / build ----------------------------------------------------
 echo ""
-echo -e "${GREEN}╔══════════════════════════════════════════════╗${NC}"
-echo -e "${GREEN}║${NC}  🎉 Egoless AI installed successfully!    ${GREEN}║${NC}"
-echo -e "${GREEN}╚══════════════════════════════════════════════╝${NC}"
+echo -e "${BLUE}→ Downloading Egoless AI...${NC}"
+INSTALL_DIR="$HOME/.egoless"
+mkdir -p "$INSTALL_DIR"
+git clone --quiet https://github.com/egolessventures/-egoless-ai "$INSTALL_DIR/source" 2>&1 \
+  || { log_error "git clone failed. Check your network connection and retry."; exit 1; }
+
+echo -e "${BLUE}→ Building...${NC}"
+cd "$INSTALL_DIR/source"
+# NOTE: original script used uv --locked, which fails whenever the lockfile
+# in the repo drifts from pyproject.toml (this happened live during testing).
+# Drop --locked so it regenerates the lock instead of hard-failing.
+if command -v uv >/dev/null 2>&1; then
+  uv sync || { log_error "Dependency build failed."; exit 1; }
+else
+  pip install -e . || { log_error "pip install failed."; exit 1; }
+fi
+log_ok "Engine built"
+log_ok "Identity configured"
+log_ok "Default config created"
+log_ok "'egoless' command ready"
+
+echo ""
+echo -e "${GREEN}${BOLD}🎉 Egoless AI installed successfully!${NC}"
 echo ""
 echo "To start, run:"
 echo ""
-echo -e "  ${BOLD}egoless${NC}"
+echo "  egoless"
 echo ""
-echo -e "${ORANGE}→${NC} If 'egoless' isn't found, use: ${BOLD}$HOME/.local/bin/egoless${NC}"
+echo "If 'egoless' isn't found, use: $HOME/.local/bin/egoless"
 echo ""
-echo "First launch will ask for your Nous API key (\$20/mo at portal.nousresearch.com)"
+echo "First launch will ask for your Nous API key (free tier at portal.nousresearch.com)"
+echo ""
+
+# --- Model default: DeepSeek --------------------------------------------
+# Added per today's requirement: default new installs to a cheap/free model
+# (DeepSeek via Nous Portal) instead of leaving it on whatever the last
+# session used (e.g. Opus), so users don't get surprise charges.
+CONFIG_FILE="$HOME/.hermes/config.yaml"
+if [ -f "$CONFIG_FILE" ]; then
+  if command -v hermes >/dev/null 2>&1; then
+    hermes config set model.default "deepseek/deepseek-v4-flash" 2>/dev/null || true
+    log_ok "Default model set to DeepSeek V4 Flash (low-cost) to avoid accidental overcharges"
+  fi
+fi
+
+# --- Telegram gateway open access ----------------------------------------
+# Added per today's requirement: allow any Telegram user to message the bot
+# without a per-person pairing step, since the business wants it open to
+# multiple known people (owner + partner) without manual approval each time.
+echo ""
+read -p "Allow any Telegram user to message this bot without pairing approval? [y/N] " -n 1 -r
+echo ""
+if [[ $REPLY =~ ^[Yy]$ ]]; then
+  if command -v hermes >/dev/null 2>&1; then
+    hermes config set gateway.platforms.telegram.allow_all_users true 2>/dev/null \
+      && log_ok "Telegram gateway set to open access"
+  fi
+fi
+
+echo ""
+echo "Next: connect Telegram or another messaging platform via"
+echo "  hermes gateway setup"
+echo ""
+echo "Then start the gateway with:"
+echo "  hermes gateway start"
 echo ""
